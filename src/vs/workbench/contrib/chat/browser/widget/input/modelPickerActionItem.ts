@@ -115,24 +115,50 @@ function getModelPickerActionBarActionProvider(commandService: ICommandService, 
 				});
 			}
 
-			// Add sign-in / upgrade option if entitlement is anonymous / free / new user
-			const isNewOrAnonymousUser = !chatEntitlementService.sentiment.installed ||
-				chatEntitlementService.entitlement === ChatEntitlement.Available ||
-				chatEntitlementService.anonymous ||
-				chatEntitlementService.entitlement === ChatEntitlement.Unknown;
-			if (isNewOrAnonymousUser || chatEntitlementService.entitlement === ChatEntitlement.Free) {
-				additionalActions.push({
-					id: 'moreModels',
-					label: isNewOrAnonymousUser ? localize('chat.moreModels', "Add Language Models") : localize('chat.morePremiumModels', "Add Premium Models"),
-					enabled: true,
-					tooltip: isNewOrAnonymousUser ? localize('chat.moreModels.tooltip', "Add Language Models") : localize('chat.morePremiumModels.tooltip', "Add Premium Models"),
-					class: undefined,
-					run: () => {
-						const commandId = isNewOrAnonymousUser ? 'workbench.action.chat.triggerSetup' : 'workbench.action.chat.upgradePlan';
-						commandService.executeCommand(commandId);
-					}
-				});
-			}
+			// Add Ollama connection option
+			additionalActions.push({
+				id: 'connectOllama',
+				label: localize('chat.connectOllama', "Connect to Ollama"),
+				enabled: true,
+				tooltip: localize('chat.connectOllama.tooltip', "Connect to local Ollama models"),
+				class: undefined,
+				run: () => {
+					commandService.executeCommand('workbench.action.chat.connectOllama');
+				}
+			});
+
+			// Add refresh Ollama models option
+			additionalActions.push({
+				id: 'refreshOllama',
+				label: localize('chat.refreshOllama', "Refresh Ollama Models"),
+				enabled: true,
+				tooltip: localize('chat.refreshOllama.tooltip', "Refresh the list of Ollama models"),
+				class: undefined,
+				run: () => {
+					commandService.executeCommand('workbench.action.chat.refreshOllamaModels');
+				}
+			});
+
+			// Commented out sign-in/upgrade options - using Ollama instead
+			// const isNewOrAnonymousUser = !chatEntitlementService.sentiment.installed ||
+			// 	chatEntitlementService.entitlement === ChatEntitlement.Available ||
+			// 	chatEntitlementService.anonymous ||
+			// 	chatEntitlementService.entitlement === ChatEntitlement.Unknown;
+			// if (isNewOrAnonymousUser || chatEntitlementService.entitlement === ChatEntitlement.Free) {
+			// 	additionalActions.push({
+			// 		id: 'moreModels',
+			// 		// allow-any-unicode-next-line
+			// 		label: isNewOrAnonymousUser ? localize('chat.moreModels', "Хэлний загвар сонгох") : localize('chat.morePremiumModels', "Add Premium Models"),
+			// 		enabled: true,
+			// 		// allow-any-unicode-next-line
+			// 		tooltip: isNewOrAnonymousUser ? localize('chat.moreModels.tooltip', "Хэлний загвар сонгох") : localize('chat.morePremiumModels.tooltip', "Add Premium Models"),
+			// 		class: undefined,
+			// 		run: () => {
+			// 			const commandId = isNewOrAnonymousUser ? 'workbench.action.chat.triggerSetup' : 'workbench.action.chat.upgradePlan';
+			// 			commandService.executeCommand(commandId);
+			// 		}
+			// 	});
+			// }
 
 			return additionalActions;
 		}

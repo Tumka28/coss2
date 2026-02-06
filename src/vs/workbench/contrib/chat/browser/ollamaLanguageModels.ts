@@ -1,0 +1,339 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { Disposable, IDisposable } from '../../../../base/common/lifecycle.js';
+import { CancellationToken } from '../../../../base/common/cancellation.js';
+import { ILogService } from '../../../../platform/log/common/log.js';
+import { ILanguageModelsService, ILanguageModelChatMetadata, ILanguageModelChatProvider, ILanguageModelChatMetadataAndIdentifier, ILanguageModelChatInfoOptions, ILanguageModelChatResponse, IChatMessage, IChatResponsePart } from '../common/languageModels.js';
+import { ExtensionIdentifier } from '../../../../platform/extensions/common/extensions.js';
+import { localize } from '../../../../nls.js';
+import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
+import { IWorkbenchContribution } from '../../../common/contributions.js';
+import { Emitter, Event } from '../../../../base/common/event.js';
+import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
+
+interface IOllamaModel {
+	name: string;
+	model: string;
+	modified_at: string;
+	size: number;
+	digest: string;
+	details: {
+		format: string;
+		family: string;
+		families: string[];
+		parameter_size: string;
+		quantization_level: string;
+	};
+}
+
+interface IOllamaListResponse {
+	models: IOllamaModel[];
+}
+
+interface IOllamaChatRequest {
+	model: string;
+	messages: Array<{
+		role: string;
+		content: string;
+	}>;
+	stream?: boolean;
+}
+
+interface IOllamaChatResponse {
+	model: string;
+	created_at: string;
+	message: {
+		role: string;
+		content: string;
+	};
+	done: boolean;
+}
+
+export const IOllamaLanguageModelsService = createDecorator<IOllamaLanguageModelsService>('ollamaLanguageModelsService');
+
+export interface IOllamaLanguageModelsService {
+	readonly _serviceBrand: undefined;
+	fetchAndRegisterModels(): Promise<void>;
+	setEndpoint(endpoint: string): void;
+	getEndpoint(): string;
+	testConnection(): Promise<boolean>;
+}
+
+class OllamaLanguageModelProvider extends Disposable implements ILanguageModelChatProvider {
+	private readonly _onDidChange = this._register(new Emitter<void>());
+	readonly onDidChange: Event<void> = this._onDidChange.event;
+
+	private _ollamaModels: IOllamaModel[] = [];
+
+	constructor(
+		private readonly ollamaEndpoint: string,
+		@ILogService private readonly logService: ILogService
+	) {
+		super();
+	}
+
+	async provideLanguageModelChatInfo(options: ILanguageModelChatInfoOptions, token: CancellationToken): Promise<ILanguageModelChatMetadataAndIdentifier[]> {
+		if (this._ollamaModels.length === 0) {
+			return [];
+		}
+
+		const extensionId = new ExtensionIdentifier('vscode.ollama');
+
+		return this._ollamaModels.map(model => {
+			const modelId = `ollama:${model.name}`;
+			const metadata: ILanguageModelChatMetadata = {
+				extension: extensionId,
+				id: modelId,
+				name: model.name,
+				vendor: 'Ollama',
+				family: model.details?.family || 'unknown',
+				version: '1.0',
+				maxInputTokens: 4096,
+				maxOutputTokens: 2048,
+				tooltip: `Local Ollama model: ${model.name}`,
+				detail: model.details?.parameter_size,
+				isDefaultForLocation: {},
+				isUserSelectable: true,
+				modelPickerCategory: {
+					label: localize('ollama.category', "Local Models"),
+					order: 100
+				}
+			};
+
+			return {
+				metadata,
+				identifier: modelId
+			};
+		});
+	}
+
+	async sendChatRequest(modelId: string, messages: IChatMessage[], from: ExtensionIdentifier, options: { [name: string]: unknown }, token: CancellationToken): Promise<ILanguageModelChatResponse> {
+		const modelName = modelId.replace('ollama:', '');
+
+		const ollamaMessages = messages.map(msg => ({
+			role: msg.role === 0 ? 'system' : msg.role === 1 ? 'user' : 'assistant',
+			content: this.extractTextContent(msg.content)
+		}));
+
+		const requestBody: IOllamaChatRequest = {
+			model: modelName,
+			messages: ollamaMessages,
+			stream: true
+		};
+
+		const response = await fetch(`${this.ollamaEndpoint}/api/chat`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+			},
+			body: JSON.stringify(requestBody),
+		});
+
+		if (!response.ok) {
+			throw new Error(`Ollama API error: ${response.statusText}`);
+		}
+
+		return {
+			stream: this.streamResponse(response, token),
+			result: Promise.resolve({})
+		};
+	}
+
+	async provideTokenCount(modelId: string, message: string | IChatMessage, token: CancellationToken): Promise<number> {
+		const text = typeof message === 'string' ? message : this.extractTextContent(message.content);
+		// Rough estimation: ~4 characters per token
+		return Math.ceil(text.length / 4);
+	}
+
+	private extractTextContent(content: unknown): string {
+		if (typeof content === 'string') {
+			return content;
+		}
+		if (Array.isArray(content)) {
+			return content.map(part => {
+				if (typeof part === 'string') {
+					return part;
+				}
+				if (part.type === 'text' && part.text) {
+					return part.text;
+				}
+				return '';
+			}).join('');
+		}
+		return '';
+	}
+
+	private async *streamResponse(response: Response, token: CancellationToken): AsyncIterable<IChatResponsePart> {
+		const reader = response.body?.getReader();
+		if (!reader) {
+			throw new Error('Response body is not readable');
+		}
+
+		const decoder = new TextDecoder();
+		let buffer = '';
+
+		try {
+			while (true) {
+				if (token.isCancellationRequested) {
+					reader.cancel();
+					break;
+				}
+
+				const { done, value } = await reader.read();
+
+				if (done) {
+					break;
+				}
+
+				buffer += decoder.decode(value, { stream: true });
+				const lines = buffer.split('\n');
+				buffer = lines.pop() || '';
+
+				for (const line of lines) {
+					if (!line.trim()) {
+						continue;
+					}
+
+					try {
+						const data: IOllamaChatResponse = JSON.parse(line);
+
+						if (data.message?.content) {
+							yield {
+								type: 'text',
+								value: data.message.content
+							};
+						}
+
+						if (data.done) {
+							return;
+						}
+					} catch (e) {
+						this.logService.error('[Ollama] Error parsing response line:', e);
+					}
+				}
+			}
+		} finally {
+			reader.releaseLock();
+		}
+	}
+
+	setModels(models: IOllamaModel[]): void {
+		this._ollamaModels = models;
+		this._onDidChange.fire();
+	}
+}
+
+export class OllamaLanguageModelsService extends Disposable implements IWorkbenchContribution, IOllamaLanguageModelsService {
+	static readonly ID = 'workbench.contrib.ollamaLanguageModels';
+	declare readonly _serviceBrand: undefined;
+
+	private _ollamaEndpoint: string;
+	private _provider: OllamaLanguageModelProvider | undefined;
+	private _providerDisposable: IDisposable | undefined;
+
+	private static readonly STORAGE_KEY = 'ollama.endpoint';
+	private static readonly DEFAULT_ENDPOINT = 'http://localhost:11434';
+
+	constructor(
+		@ILanguageModelsService private readonly languageModelsService: ILanguageModelsService,
+		@ILogService private readonly logService: ILogService,
+		@IStorageService private readonly storageService: IStorageService
+	) {
+		super();
+
+		// Load endpoint from storage
+		this._ollamaEndpoint = this.storageService.get(OllamaLanguageModelsService.STORAGE_KEY, StorageScope.APPLICATION, OllamaLanguageModelsService.DEFAULT_ENDPOINT);
+
+		// Auto-connect on startup
+		this.autoConnectToOllama();
+	}
+
+	async fetchAndRegisterModels(): Promise<void> {
+		this.logService.info(`[Ollama] Fetching models from ${this._ollamaEndpoint}`);
+
+		const models = await this.fetchOllamaModels();
+
+		if (models.length === 0) {
+			this.logService.warn('[Ollama] No models found');
+			return;
+		}
+
+		// Dispose previous provider if exists
+		this._providerDisposable?.dispose();
+
+		// Create new provider with updated endpoint
+		this._provider = new OllamaLanguageModelProvider(this._ollamaEndpoint, this.logService);
+		this._provider.setModels(models);
+
+		// Register provider
+		this._providerDisposable = this.languageModelsService.registerLanguageModelProvider('ollama', this._provider);
+
+		this.logService.info(`[Ollama] Registered ${models.length} models`);
+	}
+
+	private async fetchOllamaModels(): Promise<IOllamaModel[]> {
+		try {
+			const response = await fetch(`${this._ollamaEndpoint}/api/tags`);
+
+			if (!response.ok) {
+				throw new Error(`HTTP error! status: ${response.status}`);
+			}
+
+			const data: IOllamaListResponse = await response.json();
+			return data.models || [];
+		} catch (error) {
+			this.logService.error('[Ollama] Error fetching models:', error);
+			throw error;
+		}
+	}
+
+	setEndpoint(endpoint: string): void {
+		this._ollamaEndpoint = endpoint;
+		this.storageService.store(OllamaLanguageModelsService.STORAGE_KEY, endpoint, StorageScope.APPLICATION, StorageTarget.USER);
+	}
+
+	getEndpoint(): string {
+		return this._ollamaEndpoint;
+	}
+
+	async testConnection(): Promise<boolean> {
+		try {
+			const response = await fetch(`${this._ollamaEndpoint}/api/tags`, {
+				method: 'GET',
+				headers: {
+					'Content-Type': 'application/json',
+				},
+			});
+
+			return response.ok;
+		} catch (error) {
+			this.logService.error('[Ollama] Connection test failed:', error);
+			return false;
+		}
+	}
+
+	private async autoConnectToOllama(): Promise<void> {
+		this.logService.info('[Ollama] Attempting auto-connect...');
+
+		try {
+			const isConnected = await this.testConnection();
+
+			if (isConnected) {
+				await this.fetchAndRegisterModels();
+				this.logService.info('[Ollama] Auto-connected successfully');
+			} else {
+				this.logService.info('[Ollama] Auto-connect failed - Ollama not reachable');
+			}
+		} catch (error) {
+			this.logService.error('[Ollama] Auto-connect error:', error);
+		}
+	}
+
+	override dispose(): void {
+		this._providerDisposable?.dispose();
+		super.dispose();
+	}
+}
