@@ -67,12 +67,18 @@ class OllamaLanguageModelProvider extends Disposable implements ILanguageModelCh
 	readonly onDidChange: Event<void> = this._onDidChange.event;
 
 	private _ollamaModels: IOllamaModel[] = [];
+	private _ollamaEndpoint: string;
 
 	constructor(
-		private readonly ollamaEndpoint: string,
+		ollamaEndpoint: string,
 		@ILogService private readonly logService: ILogService
 	) {
 		super();
+		this._ollamaEndpoint = ollamaEndpoint;
+	}
+
+	updateEndpoint(endpoint: string): void {
+		this._ollamaEndpoint = endpoint;
 	}
 
 	async provideLanguageModelChatInfo(options: ILanguageModelChatInfoOptions, token: CancellationToken): Promise<ILanguageModelChatMetadataAndIdentifier[]> {
@@ -124,7 +130,7 @@ class OllamaLanguageModelProvider extends Disposable implements ILanguageModelCh
 			stream: true
 		};
 
-		const response = await fetch(`${this.ollamaEndpoint}/api/chat`, {
+		const response = await fetch(`${this._ollamaEndpoint}/api/chat`, {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
@@ -233,6 +239,7 @@ export class OllamaLanguageModelsService extends Disposable implements IWorkbenc
 	private _ollamaEndpoint: string;
 	private _provider: OllamaLanguageModelProvider | undefined;
 	private _providerDisposable: IDisposable | undefined;
+	private _vendorRegistered: boolean = false;
 
 	private static readonly STORAGE_KEY = 'ollama.endpoint';
 	private static readonly DEFAULT_ENDPOINT = 'http://localhost:11434';
@@ -247,8 +254,37 @@ export class OllamaLanguageModelsService extends Disposable implements IWorkbenc
 		// Load endpoint from storage
 		this._ollamaEndpoint = this.storageService.get(OllamaLanguageModelsService.STORAGE_KEY, StorageScope.APPLICATION, OllamaLanguageModelsService.DEFAULT_ENDPOINT);
 
+		// Register the vendor once at startup
+		this.registerVendor();
+
 		// Auto-connect on startup
 		this.autoConnectToOllama();
+	}
+
+	private registerVendor(): void {
+		if (this._vendorRegistered) {
+			return;
+		}
+
+		// Check if vendor is already registered
+		const existingVendors = this.languageModelsService.getVendors();
+		if (existingVendors.some(v => v.vendor === 'ollama')) {
+			this._vendorRegistered = true;
+			this.logService.info('[Ollama] Vendor already registered');
+			return;
+		}
+
+		// Register the Ollama vendor descriptor
+		this.languageModelsService.deltaLanguageModelChatProviderDescriptors([{
+			vendor: 'ollama',
+			displayName: 'Ollama',
+			configuration: undefined,
+			managementCommand: undefined,
+			when: undefined,
+		}], []);
+
+		this._vendorRegistered = true;
+		this.logService.info('[Ollama] Vendor registered');
 	}
 
 	async fetchAndRegisterModels(): Promise<void> {
@@ -261,15 +297,30 @@ export class OllamaLanguageModelsService extends Disposable implements IWorkbenc
 			return;
 		}
 
-		// Dispose previous provider if exists
-		this._providerDisposable?.dispose();
+		// If provider already exists, just update the models (no need to re-register)
+		if (this._provider && this._providerDisposable) {
+			this._provider.updateEndpoint(this._ollamaEndpoint);
+			this._provider.setModels(models);
+			this.logService.info(`[Ollama] Updated ${models.length} models on existing provider`);
+			return;
+		}
 
-		// Create new provider with updated endpoint
+		// Create new provider and register it for the first time
 		this._provider = new OllamaLanguageModelProvider(this._ollamaEndpoint, this.logService);
+		this._providerDisposable = this.languageModelsService.registerLanguageModelProvider('ollama', this._provider);
+
+		// Set models after registration - fires onDidChange to trigger model resolution
 		this._provider.setModels(models);
 
-		// Register provider
-		this._providerDisposable = this.languageModelsService.registerLanguageModelProvider('ollama', this._provider);
+		// Wait for models to be cached
+		const modelIds = models.map(m => `ollama:${m.name}`);
+		for (let i = 0; i < 10; i++) {
+			const cachedIds = this.languageModelsService.getLanguageModelIds();
+			if (modelIds.some(id => cachedIds.includes(id))) {
+				break;
+			}
+			await new Promise(resolve => setTimeout(resolve, 50));
+		}
 
 		this.logService.info(`[Ollama] Registered ${models.length} models`);
 	}

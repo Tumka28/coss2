@@ -123,6 +123,7 @@ import { ChatCodeBlockContextProviderService } from './codeBlockContextProviderS
 import { ChatDynamicVariableModel } from './attachments/chatDynamicVariables.js';
 import { ChatImplicitContextContribution } from './attachments/chatImplicitContext.js';
 import { IOllamaLanguageModelsService, OllamaLanguageModelsService } from './ollamaLanguageModels.js';
+import { OllamaDefaultAgentContribution } from './ollamaDefaultAgent.js';
 import './widget/input/editor/chatInputCompletions.js';
 import './widget/input/editor/chatInputEditorContrib.js';
 import './widget/input/editor/chatInputEditorHover.js';
@@ -1390,7 +1391,9 @@ registerWorkbenchContribution2(UserToolSetsContributions.ID, UserToolSetsContrib
 registerWorkbenchContribution2(PromptLanguageFeaturesProvider.ID, PromptLanguageFeaturesProvider, WorkbenchPhase.Eventually);
 registerWorkbenchContribution2(ChatWindowNotifier.ID, ChatWindowNotifier, WorkbenchPhase.AfterRestored);
 registerWorkbenchContribution2(ChatRepoInfoContribution.ID, ChatRepoInfoContribution, WorkbenchPhase.Eventually);
-registerWorkbenchContribution2(OllamaLanguageModelsService.ID, OllamaLanguageModelsService, WorkbenchPhase.AfterRestored);
+// Ollama: Do NOT register as WorkbenchContribution (registerSingleton below handles it)
+// registerWorkbenchContribution2(OllamaLanguageModelsService.ID, OllamaLanguageModelsService, WorkbenchPhase.AfterRestored);
+registerWorkbenchContribution2(OllamaDefaultAgentContribution.ID, OllamaDefaultAgentContribution, WorkbenchPhase.BlockRestore);
 
 registerChatActions();
 registerChatAccessibilityActions();
@@ -1421,7 +1424,7 @@ registerSingleton(IChatService, ChatService, InstantiationType.Delayed);
 registerSingleton(IChatWidgetService, ChatWidgetService, InstantiationType.Delayed);
 registerSingleton(IQuickChatService, QuickChatService, InstantiationType.Delayed);
 registerSingleton(IChatAccessibilityService, ChatAccessibilityService, InstantiationType.Delayed);
-registerSingleton(IOllamaLanguageModelsService, OllamaLanguageModelsService, InstantiationType.Delayed);
+registerSingleton(IOllamaLanguageModelsService, OllamaLanguageModelsService, InstantiationType.Eager);
 registerSingleton(IChatWidgetHistoryService, ChatWidgetHistoryService, InstantiationType.Delayed);
 registerSingleton(ILanguageModelsConfigurationService, LanguageModelsConfigurationService, InstantiationType.Delayed);
 registerSingleton(ILanguageModelsService, LanguageModelsService, InstantiationType.Delayed);

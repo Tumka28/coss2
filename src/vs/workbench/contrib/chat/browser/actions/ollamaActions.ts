@@ -32,7 +32,26 @@ class ConnectOllamaAction extends Action2 {
 
 		const currentEndpoint = ollamaService.getEndpoint();
 
-		// Show input box for Ollama endpoint
+		// First, try to connect with the current endpoint silently
+		logService.info(`[Ollama] Trying to connect to ${currentEndpoint}`);
+
+		const isConnected = await ollamaService.testConnection();
+
+		if (isConnected) {
+			// Connection successful, fetch/refresh models
+			notificationService.status(localize('ollama.fetchingModels', "Fetching Ollama models..."), { hideAfter: 2000 });
+			try {
+				await ollamaService.fetchAndRegisterModels();
+				notificationService.info(localize('ollama.connected', "Successfully connected to Ollama and loaded models!"));
+				logService.info(`[Ollama] Successfully connected to ${currentEndpoint}`);
+				return;
+			} catch (error) {
+				logService.warn('[Ollama] Fetch models failed:', error);
+				// Fall through to show input box
+			}
+		}
+
+		// If connection failed, show input box for custom endpoint
 		const endpoint = await quickInputService.input({
 			prompt: localize('ollama.endpoint.prompt', "Enter Ollama API endpoint"),
 			value: currentEndpoint,
@@ -54,25 +73,20 @@ class ConnectOllamaAction extends Action2 {
 			return;
 		}
 
-		// Update endpoint
+		// Update endpoint and try to connect
 		ollamaService.setEndpoint(endpoint);
-
-		// Test connection
 		notificationService.status(localize('ollama.testing', "Testing Ollama connection..."), { hideAfter: 2000 });
 
 		try {
-			const isConnected = await ollamaService.testConnection();
+			const newConnected = await ollamaService.testConnection();
 
-			if (!isConnected) {
+			if (!newConnected) {
 				notificationService.error(localize('ollama.connection.failed', "Failed to connect to Ollama at {0}. Make sure Ollama is running.", endpoint));
 				return;
 			}
 
-			// Fetch and register models
 			notificationService.status(localize('ollama.fetchingModels', "Fetching Ollama models..."), { hideAfter: 2000 });
-
 			await ollamaService.fetchAndRegisterModels();
-
 			notificationService.info(localize('ollama.connected', "Successfully connected to Ollama and loaded models!"));
 			logService.info(`[Ollama] Successfully connected to ${endpoint}`);
 

@@ -33,11 +33,12 @@
 					'self'
 					'unsafe-inline'
 				;
-				connect-src
-					'self'
-					https:
-					ws:
-				;
+			connect-src
+				'self'
+				https:
+				ws:
+				http://localhost:*
+			;
 				font-src
 					'self'
 					vscode-remote-resource:

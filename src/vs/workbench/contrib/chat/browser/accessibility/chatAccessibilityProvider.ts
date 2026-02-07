@@ -13,8 +13,7 @@ import { IContextKeyService } from '../../../../../platform/contextkey/common/co
 import { IInstantiationService, ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
 import { IKeybindingService } from '../../../../../platform/keybinding/common/keybinding.js';
 import { AccessibilityVerbositySettingId } from '../../../accessibility/browser/accessibilityConfiguration.js';
-import { migrateLegacyTerminalToolSpecificData } from '../../common/chat.js';
-import { IChatToolInvocation } from '../../common/chatService/chatService.js';
+import { IChatToolInvocation, isLegacyChatTerminalToolInvocationData } from '../../common/chatService/chatService.js';
 import { IChatResponseViewModel, isRequestVM, isResponseVM } from '../../common/model/chatViewModel.js';
 import { isToolResultInputOutputDetails, isToolResultOutputDetails, toolContentToA11yString } from '../../common/tools/languageModelToolsService.js';
 import { CancelChatActionId } from '../actions/chatExecuteActions.js';
@@ -48,8 +47,11 @@ export const getToolConfirmationAlert = (accessor: ServicesAccessor, toolInvocat
 		let input = '';
 		if (v.toolSpecificData) {
 			if (v.toolSpecificData.kind === 'terminal') {
-				const terminalData = migrateLegacyTerminalToolSpecificData(v.toolSpecificData);
-				input = terminalData.commandLine.toolEdited ?? terminalData.commandLine.original;
+				if (isLegacyChatTerminalToolInvocationData(v.toolSpecificData)) {
+					input = v.toolSpecificData.command;
+				} else {
+					input = v.toolSpecificData.commandLine.toolEdited ?? v.toolSpecificData.commandLine.original;
+				}
 			} else if (v.toolSpecificData.kind === 'extensions') {
 				input = JSON.stringify(v.toolSpecificData.extensions);
 			} else if (v.toolSpecificData.kind === 'input') {
