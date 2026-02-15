@@ -13,6 +13,7 @@ import { IStorageService, StorageScope, StorageTarget } from '../../../../platfo
 import { IWorkbenchContribution } from '../../../common/contributions.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
+import { ChatAgentLocation } from '../common/constants.js';
 
 interface IOllamaModel {
 	name: string;
@@ -88,21 +89,32 @@ class OllamaLanguageModelProvider extends Disposable implements ILanguageModelCh
 
 		const extensionId = new ExtensionIdentifier('vscode.ollama');
 
-		return this._ollamaModels.map(model => {
+		return this._ollamaModels.map((model, index) => {
 			const modelId = `ollama:${model.name}`;
+			// First model is default for all locations so it shows up in the picker
+			const isFirst = index === 0;
 			const metadata: ILanguageModelChatMetadata = {
 				extension: extensionId,
 				id: modelId,
 				name: model.name,
-				vendor: 'Ollama',
+				vendor: 'ollama',
 				family: model.details?.family || 'unknown',
 				version: '1.0',
 				maxInputTokens: 4096,
 				maxOutputTokens: 2048,
 				tooltip: `Local Ollama model: ${model.name}`,
 				detail: model.details?.parameter_size,
-				isDefaultForLocation: {},
+				isDefaultForLocation: isFirst ? {
+					[ChatAgentLocation.Chat]: true,
+					[ChatAgentLocation.Terminal]: true,
+					[ChatAgentLocation.Notebook]: true,
+					[ChatAgentLocation.EditorInline]: true,
+				} : {},
 				isUserSelectable: true,
+				capabilities: {
+					toolCalling: true,
+					agentMode: true,
+				},
 				modelPickerCategory: {
 					label: localize('ollama.category', "Local Models"),
 					order: 100
@@ -163,8 +175,12 @@ class OllamaLanguageModelProvider extends Disposable implements ILanguageModelCh
 				if (typeof part === 'string') {
 					return part;
 				}
-				if (part.type === 'text' && part.text) {
-					return part.text;
+				if (typeof part === 'object' && part !== null) {
+					// Handle both { type: 'text', value: '...' } and { type: 'text', text: '...' }
+					const obj = part as Record<string, unknown>;
+					if (obj.type === 'text') {
+						return (obj.value as string) || (obj.text as string) || '';
+					}
 				}
 				return '';
 			}).join('');

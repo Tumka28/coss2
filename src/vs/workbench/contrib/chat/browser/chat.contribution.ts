@@ -1391,9 +1391,8 @@ registerWorkbenchContribution2(UserToolSetsContributions.ID, UserToolSetsContrib
 registerWorkbenchContribution2(PromptLanguageFeaturesProvider.ID, PromptLanguageFeaturesProvider, WorkbenchPhase.Eventually);
 registerWorkbenchContribution2(ChatWindowNotifier.ID, ChatWindowNotifier, WorkbenchPhase.AfterRestored);
 registerWorkbenchContribution2(ChatRepoInfoContribution.ID, ChatRepoInfoContribution, WorkbenchPhase.Eventually);
-// Ollama: Do NOT register as WorkbenchContribution (registerSingleton below handles it)
-// registerWorkbenchContribution2(OllamaLanguageModelsService.ID, OllamaLanguageModelsService, WorkbenchPhase.AfterRestored);
-registerWorkbenchContribution2(OllamaDefaultAgentContribution.ID, OllamaDefaultAgentContribution, WorkbenchPhase.BlockRestore);
+// Ollama: OllamaDefaultAgentContribution triggers OllamaLanguageModelsService instantiation via injection
+registerWorkbenchContribution2(OllamaDefaultAgentContribution.ID, OllamaDefaultAgentContribution, WorkbenchPhase.AfterRestored);
 
 registerChatActions();
 registerChatAccessibilityActions();
